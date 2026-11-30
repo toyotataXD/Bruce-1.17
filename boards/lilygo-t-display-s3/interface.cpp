@@ -1,6 +1,8 @@
 #include "core/bus_HAL.h"
 #include "core/powerSave.h"
 #include "core/utils.h"
+#include "driver/gpio.h"
+#include "driver/rtc_io.h"
 #include "hal/bright/bright.h"
 #include "hal/device.h"
 #include "hal/inputs/buttons.h"
@@ -8,11 +10,10 @@
 #include <globals.h>
 #include <interface.h>
 
-#define SEL_BTN 16
-
 #define BTN_ACT LOW
 #define DW_BTN 14
 #define UP_BTN 0
+#define SEL_BTN DW_BTN // GPIO14 is the T-Display-S3's physical USER button
 
 #ifdef USE_SD_MMC
 #define PIN_SD_CMD 13
@@ -51,6 +52,14 @@ static DeviceTouch touchCfg() {
 ** Description:   initial setup for the device
 ***************************************************************************************/
 void _setup_gpio() {
+#ifdef T_DISPLAY_S3
+    // Preload the pin high, then release the deep-sleep hold to restore battery power.
+    pinMode(PIN_POWER_ON, OUTPUT);
+    digitalWrite(PIN_POWER_ON, HIGH);
+    gpio_deep_sleep_hold_dis();
+    gpio_hold_dis((gpio_num_t)PIN_POWER_ON);
+    rtc_gpio_deinit((gpio_num_t)SEL_BTN);
+#endif
     bruceConfigPins.mic_bus = {(gpio_num_t)39, (gpio_num_t)42, GPIO_NUM_NC, MIC_TYPE_PDM}; // clk,data,ws,type
     // GROVE_SDA/SCL, TXLED/RXLED, SERIAL_TX/RX and the shared SPI buses used to vary per
     // env via -D overrides (see lilygo-t-display-s3.ini history) depending on the
@@ -155,8 +164,10 @@ void _setup_gpio() {
     hal_buttons_init_2(DeviceButtons{DW_BTN, UP_BTN}, 600);
 
     // setup POWER pin required by the vendor
+#ifndef T_DISPLAY_S3
     pinMode(PIN_POWER_ON, OUTPUT);
     digitalWrite(PIN_POWER_ON, HIGH);
+#endif
 
     // Start with default IR, RF and RFID Configs, replace old
     bruceConfigPins.rfModule = CC1101_SPI_MODULE;
@@ -202,8 +213,14 @@ void powerOff() {
 #ifdef T_DISPLAY_S3
     tft.fillScreen(bruceConfig.bgColor);
     digitalWrite(PIN_POWER_ON, LOW);
+    gpio_hold_en((gpio_num_t)PIN_POWER_ON);
+    gpio_deep_sleep_hold_en();
     digitalWrite(TFT_BL, LOW);
     tft.writecommand(0x10);
+    rtc_gpio_init((gpio_num_t)SEL_BTN);
+    rtc_gpio_set_direction((gpio_num_t)SEL_BTN, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pullup_en((gpio_num_t)SEL_BTN);
+    rtc_gpio_pulldown_dis((gpio_num_t)SEL_BTN);
     esp_sleep_enable_ext0_wakeup((gpio_num_t)SEL_BTN, BTN_ACT);
     esp_deep_sleep_start();
 #endif
